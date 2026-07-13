@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magic Monster Slayer</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #111;
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vw;
+        }
+        canvas {
+            display: block;
+            background: radial-gradient(circle, #1a1a2e 0%, #0f0c1b 100%);
+        }
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+        }
+        .bar-container {
+            width: 200px;
+            height: 20px;
+            background-color: #333;
+            border-radius: 10px;
+            margin-bottom: 8px;
+            border: 2px solid #555;
+            overflow: hidden;
+        }
+        .bar {
+            height: 100%;
+            width: 100%;
+            transition: width 0.1s ease;
+        }
+        #hp-bar { background-color: #ff3838; }
+        #mp-bar { background-color: #00d2d3; }
+        #score-board {
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        #wave-board {
+            font-size: 18px;
+            color: #ff9f43;
+            font-weight: bold;
+        }
+        /* Game Over Screen */
+        #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease;
+        }
+        #game-over-screen.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        h1 {
+            font-size: 64px;
+            color: #ff3838;
+            margin-bottom: 10px;
+            text-shadow: 0 0 20px rgba(255, 56, 56, 0.5);
+        }
+        #final-score {
+            font-size: 24px;
+            margin-bottom: 30px;
+        }
+        button {
+            padding: 12px 30px;
+            font-size: 20px;
+            font-weight: bold;
+            background-color: #00d2d3;
+            color: #111;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: transform 0.2s, background-color 0.2s;
+        }
+        button:hover {
+            background-color: #01a3a4;
+            transform: scale(1.05);
+        }
+        /* Instructions hint */
+        #controls-hint {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 14px;
+            pointer-events: none;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui-layer">
+            <div class="bar-container"><div id="hp-bar" class="bar"></div></div>
+            <div class="bar-container"><div id="mp-bar" class="bar"></div></div>
+            <div id="score-board">Score: 0</div>
+            <div id="wave-board">Wave: 1</div>
+        </div>
+
+        <div id="controls-hint">WASD / Arrows: Bergerak | Klik Kiri: Basic Attack | Tombol 'E': Fireball (Butuh MP)</div>
+
+        <div id="game-over-screen">
+            <h1>GAME OVER</h1>
+            <p id="final-score">Final Score: 0</p>
+            <button id="restart-btn">Play Again</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Setup canvas size
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // Game State Variables
+        let player;
+        let keys = {};
+        let mouse = { x: 0, y: 0 };
+        let projectiles = [];
+        let particles = [];
+        let enemies = [];
+        let items = [];
+        let score = 0;
+        let wave = 1;
+        let enemySpawnRate = 2000; // ms
+        let lastSpawnTime = 0;
+        let isGameOver = false;
+
+        // Player Class
+        class Mage {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 20;
+                this.speed = 4;
+                this.maxHp = 100;
+                this.hp = 100;
+                this.maxMp = 100;
+                this.mp = 100;
+                this.mpRegen = 0.05;
+                this.angle = 0;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+
+                // Menggambar Jubah/Lingkaran Mage
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#341f97';
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = '#00d2d3';
+                ctx.stroke();
+
+                // Indikator arah hadap (Tongkat Sihir)
+                ctx.beginPath();
+                ctx.rect(10, -5, 15, 10);
+                ctx.fillStyle = '#ff9f43';
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                // Movement
+                if (keys['w'] || keys['arrowup']) this.y -= this.speed;
+                if (keys['s'] || keys['arrowdown']) this.y += this.speed;
+                if (keys['a'] || keys['arrowleft']) this.x -= this.speed;
+                if (keys['d'] || keys['arrowright']) this.x += this.speed;
+
+                // Batasan Layar (Screen Boundary)
+                this.x = Math.max(this.radius, Math.min(canvas.width - this.radius, this.x));
+                this.y = Math.max(this.radius, Math.min(canvas.height - this.radius, this.y));
+
+                // Hadap ke Mouse
+                this.angle = Math.atan2(mouse.y - this.y, mouse.x - this.x);
+
+                // Mana Regeneration
+                if (this.mp < this.maxMp) this.mp = Math.min(this.maxMp, this.mp + this.mpRegen);
+
+                // Update UI Bar
+                document.getElementById('hp-bar').style.width = `${(this.hp / this.maxHp) * 100}%`;
+                document.getElementById('mp-bar').style.width = `${(this.mp / this.maxMp) * 100}%`;
+            }
+        }
+
+        // Projectile Class
+        class Projectile {
+            constructor(x, y, targetX, targetY, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type; // 'basic' atau 'fireball'
+                
+                const angle = Math.atan2(targetY - y, targetX - x);
+                
+                if (type === 'basic') {
+                    this.radius = 5;
+                    this.speed = 10;
+                    this.damage = 25;
+                    this.color = '#00d2d3';
+                } else { // fireball
+                    this.radius = 12;
+                    this.speed = 7;
+                    this.damage = 60;
+                    this.color = '#ff3838';
+                }
+
+                this.velocity = {
+                    x: Math.cos(angle) * this.speed,
+                    y: Math.sin(angle) * this.speed
+                };
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0; // reset
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+            }
+        }
+
+        // Enemy Class
+        class Monster {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                
+                if (type === 'fast') {
+                    this.radius = 15;
+                    this.speed = 2.5 + (wave * 0.2);
+                    this.hp = 20 + (wave * 5);
+                    this.color = '#1dd1a1';
+                    this.damage = 10;
+                } else { // normal/brute
+                    this.radius = 25;
+                    this.speed = 1.2 + (wave * 0.1);
+                    this.hp = 60 + (wave * 15);
+                    this.color = '#ee5253';
+                    this.damage = 20;
+                }
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#fff';
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            update() {
+                // Kejar Player
+                const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                this.x += Math.cos(angle) * this.speed;
+                this.y += Math.sin(angle) * this.speed;
+            }
+        }
+
+        // Particle System for Effects
+        class Particle {
+            constructor(x, y, color, radius, velocity) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = radius;
+                this.velocity = velocity;
+                this.alpha = 1;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.alpha -= 0.02;
+            }
+        }
+
+        // Item Drop (Mana Potion)
+        class Potion {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 10;
+                this.color = '#00d2d3';
+                this.pulse = 0;
+            }
+
+            draw() {
+                this.pulse += 0.1;
+                let currentRadius = this.radius + Math.sin(this.pulse) * 2;
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, currentRadius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // Spawn Logic
+        function spawnEnemy() {
+            if (isGameOver) return;
+
+            let x, y;
+            // Spawn acak di luar koordinat layar (top, bottom, left, right)
+            if (Math.random() < 0.5) {
+                x = Math.random() < 0.5 ? -30 : canvas.width + 30;
+                y = Math.random() * canvas.height;
+            } else {
+                x = Math.random() * canvas.width;
+                y = Math.random() < 0.5 ? -30 : canvas.height + 30;
+            }
+
+            const type = Math.random() < 0.3 ? 'fast' : 'normal';
+            enemies.push(new Monster(x, y, type));
+        }
+
+        function triggerExplosion(x, y, color, count = 15, speedMultiplier = 1) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = (Math.random() * 3 + 1) * speedMultiplier;
+                particles.push(new Particle(x, y, color, Math.random() * 4 + 1, {
+                    x: Math.cos(angle) * speed,
+                    y: Math.sin(angle) * speed
+                }));
+            }
+        }
+
+        // Core Game Loop
+        function animate(timestamp) {
+            if (isGameOver) return;
+            requestAnimationFrame(animate);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Spawning System & Wave Management
+            if (timestamp - lastSpawnTime > enemySpawnRate) {
+                spawnEnemy();
+                lastSpawnTime = timestamp;
+                
+                // Naikan tingkat kesulitan bertahap berdasarkan score
+                wave = Math.floor(score / 300) + 1;
+                document.getElementById('wave-board').innerText = `Wave: ${wave}`;
+                enemySpawnRate = Math.max(600, 2000 - (wave * 150)); 
+            }
+
+            // 2. Player Update
+            player.update();
+            player.draw();
+
+            // 3. Potion / Items Loop
+            for (let i = items.length - 1; i >= 0; i--) {
+                const pot = items[i];
+                pot.draw();
+
+                // Cek collision dengan Player
+                const dist = Math.hypot(player.x - pot.x, player.y - pot.y);
+                if (dist < player.radius + pot.radius) {
+                    player.mp = Math.min(player.maxMp, player.mp + 40); // Isi mana 40 poin
+                    triggerExplosion(pot.x, pot.y, '#00d2d3', 10);
+                    items.splice(i, 1);
+                }
+            }
+
+            // 4. Projectiles Loop
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                const proj = projectiles[i];
+                proj.update();
+                proj.draw();
+
+                // Hapus jika keluar layar
+                if (proj.x < 0 || proj.x > canvas.width || proj.y < 0 || proj.y > canvas.height) {
+                    projectiles.splice(i, 1);
+                    continue;
+                }
+
+                // Cek Hit ke Monster
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    const enemy = enemies[j];
+                    const dist = Math.hypot(proj.x - enemy.x, proj.y - enemy.y);
+
+                    if (dist < proj.radius + enemy.radius) {
+                        // Terjadi Hit!
+                        if (proj.type === 'basic') {
+                            enemy.hp -= proj.damage;
+                            triggerExplosion(proj.x, proj.y, proj.color, 5);
+                            projectiles.splice(i, 1);
+                        } else if (proj.type === 'fireball') {
+                            // AoE Explosion Logic
+                            triggerExplosion(proj.x, proj.y, '#ff3838', 25, 2);
+                            projectiles.splice(i, 1);
+
+                            // Cari musuh di sekitar area ledakan
+                            for (let k = enemies.length - 1; k >= 0; k--) {
+                                const e = enemies[k];
+                                const explosionDist = Math.hypot(proj.x - e.x, proj.y - e.y);
+                                if (explosionDist < 120) { // Radius ledakan 120px
+                                    e.hp -= proj.damage;
+                                    if (e.hp <= 0) {
+                                        handleEnemyDeath(e, k);
+                                    }
+                                }
+                            }
+                        }
+
+                        // Cek jika musuh mati (untuk basic attack atau target utama fireball)
+                        if (enemy.hp <= 0 && enemies[j]) {
+                            handleEnemyDeath(enemy, j);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // 5. Enemies Loop
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                enemy.update();
+                enemy.draw();
+
+                // Cek Tabrakan ke Player
+                const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                if (dist < player.radius + enemy.radius) {
+                    player.hp -= enemy.damage;
+                    triggerExplosion(player.x, player.y, '#ff3838', 8);
+                    enemies.splice(i, 1); // Hapus monster yang menabrak
+
+                    if (player.hp <= 0) {
+                        endGame();
+                    }
+                }
+            }
+
+            // 6. Particles Loop (Efek Visual)
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        function handleEnemyDeath(enemy, index) {
+            triggerExplosion(enemy.x, enemy.y, enemy.color, 15);
+            score += enemy.type === 'fast' ? 25 : 15;
+            document.getElementById('score-board').innerText = `Score: ${score}`;
+            
+            // Peluang 25% menjatuhkan Mana Potion
+            if (Math.random() < 0.25) {
+                items.push(new Potion(enemy.x, enemy.y));
+            }
+            enemies.splice(index, 1);
+        }
+
+        function endGame() {
+            isGameOver = true;
+            document.getElementById('final-score').innerText = `Final Score: ${score}`;
+            document.getElementById('game-over-screen').classList.add('active');
+        }
+
+        function initGame() {
+            player = new Mage(canvas.width / 2, canvas.height / 2);
+            projectiles = [];
+            particles = [];
+            enemies = [];
+            items = [];
+            score = 0;
+            wave = 1;
+            enemySpawnRate = 2000;
+            isGameOver = false;
+            document.getElementById('score-board').innerText = `Score: 0`;
+            document.getElementById('wave-board').innerText = `Wave: 1`;
+            document.getElementById('game-over-screen').classList.remove('active');
+            lastSpawnTime = performance.now();
+            requestAnimationFrame(animate);
+        }
+
+        // --- Event Listeners Input ---
+
+        // Deteksi Keyboard Bergerak
+        window.addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+        window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+        // Deteksi Posisi Mouse
+        window.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mouse.x = e.clientX - rect.left;
+            mouse.y = e.clientY - rect.top;
+        });
+
+        // Tembakan Utama (Klik Kiri)
+        window.addEventListener('mousedown', (e) => {
+            if (isGameOver || e.button !== 0) return; // Hanya klik kiri
+            projectiles.push(new Projectile(player.x, player.y, mouse.x, mouse.y, 'basic'));
+        });
+
+        // Skill Fireball (Tombol E)
+        window.addEventListener('keydown', (e) => {
+            if (isGameOver) return;
+            if (e.key.toLowerCase() === 'e') {
+                if (player.mp >= 30) { // Konsumsi 30 Mana
+                    player.mp -= 30;
+                    projectiles.push(new Projectile(player.x, player.y, mouse.x, mouse.y, 'fireball'));
+                } else {
+                    // Efek visual singkat jika Mana habis (flash warna bar)
+                    const mpBar = document.getElementById('mp-bar');
+                    mpBar.style.backgroundColor = '#ff0000';
+                    setTimeout(() => mpBar.style.backgroundColor = '#00d2d3', 150);
+                }
+            }
+        });
+
+        // Restart Button
+        document.getElementById('restart-btn').addEventListener('click', initGame);
+
+        // Memulai Game Pertama Kali
+        initGame();
+    </script>
+</body>
+</html>
